@@ -1,70 +1,106 @@
-import { LLMProvider, Message } from "../types";
+import type { LLMProvider, Message } from "../types";
+import type { ProviderFactoryArgs } from "../fetchAdapter";
+import { connectAbort, sseDataChunks } from "./sse";
+import { mapHttpError, mapNetworkError, ProviderError } from "./errors";
 
-export class GeminiProvider implements LLMProvider {
-  name = "gemini";
-  private apiKey: string;
-  private model: string;
+const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
 
-  constructor(apiKey: string, model: string = "gemini-1.5-flash") {
-    this.apiKey = apiKey;
-    this.model = model;
-  }
+interface GeminiPart {
+  text?: string;
+}
 
-  async generateStream(messages: Message[]): Promise<ReadableStream<string>> {
-    const contents = messages.map(m => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }]
-    }));
+interface GeminiChunk {
+  candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
+}
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:streamGenerateContent?alt=sse&key=${this.apiKey}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ contents }),
-      }
-    );
+interface GeminiRequestBody {
+  contents: Array<{ role: "user" | "model"; parts: GeminiPart[] }>;
+  systemInstruction?: { parts: GeminiPart[] };
+}
 
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.message || "Gemini API error");
+function toGeminiRequest(messages: Message[]): GeminiRequestBody {
+  const contents: GeminiRequestBody["contents"] = [];
+  const systemParts: GeminiPart[] = [];
+  for (const message of messages) {
+    if (message.role === "system") {
+      systemParts.push({ text: message.content });
+      continue;
     }
-
-    const reader = response.body?.getReader();
-    const decoder = new TextDecoder();
-
-    return new ReadableStream({
-      async start(controller) {
-        if (!reader) {
-          controller.close();
-          return;
-        }
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          const chunk = decoder.decode(value, { stream: true });
-          const lines = chunk.split("\n");
-
-          for (const line of lines) {
-            if (line.startsWith("data: ")) {
-              try {
-                const data = JSON.parse(line.slice(6));
-                const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-                if (text) {
-                  controller.enqueue(text);
-                }
-              } catch (e) {
-                console.error("Error parsing Gemini stream", e);
-              }
-            }
-          }
-        }
-        controller.close();
-      },
+    contents.push({
+      role: message.role === "assistant" ? "model" : "user",
+      parts: [{ text: message.content }],
     });
   }
+  const body: GeminiRequestBody = { contents };
+  if (systemParts.length > 0) {
+    body.systemInstruction = { parts: systemParts };
+  }
+  return body;
 }
+
+export function createGeminiProvider({
+  apiKey,
+  model,
+  baseUrl = GEMINI_BASE_URL,
+  fetchFn = (...args) => fetch(...args),
+}: ProviderFactoryArgs): LLMProvider {
+  return {
+    name: "gemini",
+    async generateStream(messages, signal) {
+      try {
+        const url = `${baseUrl.replace(/\/+$/, "")}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+        const connect = connectAbort(signal);
+        let response: Response;
+        try {
+          response = await fetchFn(url, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            body: JSON.stringify(toGeminiRequest(messages)),
+            signal: connect.signal,
+          });
+        } finally {
+          connect.done();
+        }
+        if (!response.ok) {
+          throw mapHttpError(response.status, await response.text());
+        }
+        if (response.body === null) {
+          return new ReadableStream<string>({ start: (controller) => controller.close() });
+        }
+        return new ReadableStream<string>({
+          async start(controller) {
+            try {
+              for await (const data of sseDataChunks(response.body as ReadableStream<Uint8Array>)) {
+                if (data === "[DONE]") break;
+                let parsed: GeminiChunk;
+                try {
+                  parsed = JSON.parse(data) as GeminiChunk;
+                } catch {
+                  continue;
+                }
+                for (const part of parsed.candidates?.[0]?.content?.parts ?? []) {
+                  if (typeof part.text === "string" && part.text.length > 0) {
+                    controller.enqueue(part.text);
+                  }
+                }
+              }
+              controller.close();
+            } catch (error) {
+              controller.error(mapNetworkError(error));
+            }
+          },
+          cancel() {
+            void response.body?.cancel();
+          },
+        });
+      } catch (error) {
+        throw mapNetworkError(error);
+      }
+    },
+  };
+}
+
+export { ProviderError };

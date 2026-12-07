@@ -26,5 +26,10 @@ tauri-plugin-log = "2"
 git2 = { version = "0.20.4", features = ["ssh"] }
 chrono = "0.4.44"
 tauri-plugin-shell = "2.3.5"
-tauri-plugin-fs = "2.5.1"
-tauri-plugin-sql = { version = "2.4.0", features = ["sqlite"] }
+atomicwrites = "0.4"
+base64 = "0.22"
+uuid = "1"
+tauri-plugin-http = "2"
+
+[dev-dependencies]
+tempfile = "3"
