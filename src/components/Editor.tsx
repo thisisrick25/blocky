@@ -3,32 +3,30 @@
 import { BlockNoteView } from "@blocknote/mantine";
 import "@blocknote/mantine/style.css";
 import { useYjsEditor } from "@/hooks/useYjsEditor";
-import { useAutoSync } from "@/hooks/useAutoSync";
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
+import type * as Y from "yjs";
 import { BlockNoteEditor, filterSuggestionItems } from "@blocknote/core";
 import { SuggestionMenuController } from "@blocknote/react";
+import { seedEditorContent } from "@/lib/documents/welcomeContent";
 
 interface EditorProps {
+  doc: Y.Doc;
+  shouldSeed: boolean;
   onAskAi?: (context: string) => void;
   onEditorReady?: (editor: BlockNoteEditor) => void;
 }
 
-export default function Editor({ onAskAi, onEditorReady }: EditorProps) {
-  const { editor, getMarkdown, getYjsUpdate, slashMenuItems } =
-    useYjsEditor(onAskAi);
-  const [isTauri, setIsTauri] = useState(false);
+export default function Editor({ doc, shouldSeed, onAskAi, onEditorReady }: EditorProps) {
+  const { editor, slashMenuItems } = useYjsEditor(doc, onAskAi);
+  const seededRef = useRef(false);
 
   useEffect(() => {
-    if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
-      setIsTauri(true);
+    if (!seededRef.current) {
+      seededRef.current = true;
+      seedEditorContent(editor, shouldSeed);
     }
-
-    if (editor && onEditorReady) {
-      onEditorReady(editor);
-    }
-  }, [editor, onEditorReady]);
-
-  useAutoSync(getMarkdown, getYjsUpdate, isTauri);
+    onEditorReady?.(editor);
+  }, [editor, shouldSeed, onEditorReady]);
 
   return (
     <div

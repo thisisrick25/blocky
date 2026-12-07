@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { LuSmilePlus, LuImage, LuMessageSquare } from "react-icons/lu";
 import {
     EmojiconPopover,
@@ -17,12 +17,22 @@ interface DocHeaderProps {
 }
 
 export function DocHeader({
+    docTitle,
     setDocTitle,
     emojicon,
     setEmojicon,
     isEmojiconPickerOpen,
     setIsEmojiconPickerOpen,
 }: DocHeaderProps) {
+    const titleRef = useRef<HTMLHeadingElement>(null);
+
+    useEffect(() => {
+        const element = titleRef.current;
+        if (element && element.textContent !== docTitle && document.activeElement !== element) {
+            element.textContent = docTitle;
+        }
+    }, [docTitle]);
+
     const handleAddEmoji = () => {
         const randomEmoji =
             RANDOM_EMOJIS[Math.floor(Math.random() * RANDOM_EMOJIS.length)];
@@ -63,13 +73,12 @@ export function DocHeader({
                 )}
 
                 <h1
+                    ref={titleRef}
                     className="text-[40px] font-bold text-[#37352f] leading-tight outline-none empty:before:content-['Untitled'] empty:before:text-[#37352f]/20 cursor-text"
                     contentEditable
                     suppressContentEditableWarning
                     onInput={(e) => setDocTitle(e.currentTarget.textContent || "")}
-                >
-                    {/* Empty initial state lets the placeholder show, or you could seed it with "Getting Started" */}
-                </h1>
+                />
             </div>
         </div>
     );
